@@ -95,9 +95,12 @@ def record(rows):
   factor['Pending'] = 60
   buckets['Pending'] = [1,10,30,60,120,180,240,360] # histogram buckets (minutes)
 
+  STATUS_LIST = ['Unknown', 'Pending', 'InProgress', 'Failed', 'Rejected', 'Completed', 'Cancelled', 'Timeout']
+  STATUS_WITH_TIMEVALUES = ['InProgress', 'Pending']
+
   # initialise jobs
   jobs['Total'] = 0
-  for status in ['Completed', 'Failed', 'InProgress', 'Pending', 'Rejected']:
+  for status in STATUS_LIST:
     jobs[status] = {}
     jobs[status]['Total'] = 0
 
@@ -110,7 +113,7 @@ def record(rows):
     status     = row[2]
     starttime  = row[3]
 
-    for s in ['Completed', 'Failed', 'InProgress', 'Pending', 'Rejected']:
+    for s in STATUS_LIST:
     # initise the counters for a new requesturi
       if requesturi not in jobs[s]:
         jobs[s][requesturi] = 0
@@ -137,7 +140,7 @@ def record(rows):
         logger.warning('Queue entry has future start time index:{} requesturi:{} status:{} starttime:{}'.format(index, requesturi, status, starttime))
         break
 
-      if (status == 'Failed' or status == 'Rejected'):
+      if (status not in STATUS_WITH_TIMEVALUES):
         if (args.verbose & 32): logger.debug('index:{} requesturi:{} status:{} elapsed:{}'.format(index, requesturi, status, elapsed_seconds))
       else:
         if (args.verbose & 16): logger.debug('index:{} requesturi:{} status:{} elapsed:{}'.format(index, requesturi, status, elapsed_seconds))
@@ -170,13 +173,13 @@ def record(rows):
           length.labels(queue = args.queue, requesturi = requesturi, status = status).set(jobs[status][requesturi])
 
   # Set the metric for the oldest
-  for status in ['InProgress', 'Pending']:
+  for status in STATUS_WITH_TIMEVALUES:
     for requesturi in age[status]:
       if (args.verbose & 2): logger.debug('Metric oldest[{}][{}] set {}'.format(requesturi, status, age[status][requesturi]))
       oldest.labels(queue = args.queue, requesturi = requesturi, status = status).set(age[status][requesturi])
 
   # Set the distribution metric
-  for status in ['InProgress', 'Pending']:
+  for status in STATUS_WITH_TIMEVALUES:
     for requesturi in hist[status]:
       msg = 'Histogram[{}][{}] |'.format(status, requesturi)
       for bucket in hist[status][requesturi]:
