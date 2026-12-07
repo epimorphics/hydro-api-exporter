@@ -54,7 +54,6 @@ def terminateProcess(signalNumber, frame):
 
 # Connect to DB
 def dbconnect():
-  global connection
   connection = None
 
   while connection is None:
@@ -72,7 +71,8 @@ def dbconnect():
       if (args.verbose & 128): logger.debug('Password:{}'.format(args.password))
       time.sleep(10)
 
-  logger.info('Connected to database {}:{}/{} as user {}'.format(args.postgres, args.port, args.database, args.username))
+  logger.debug('Connected to database {}:{}/{} as user {}'.format(args.postgres, args.port, args.database, args.username))
+  return connection
 
 
 # Real work here
@@ -189,18 +189,17 @@ def record(rows):
 
 
 def dbread():
-  global connection
-
   while True:
     # having the sleep at the start of the loop helps with the ingress
     # transfer from one exiting pod to a new running one.
     time.sleep(args.frequency)
     try:
       if (args.verbose & 1): logger.debug('Reading hydri-api queue from table ({})'.format(args.queue))
-      with connection.cursor() as cur:
-        cur.execute('select index, requesturi, status, startTime from {}'.format(args.queue))
-        jobs = record(cur.fetchall())
-      log('Read {} {} from hydro-api queue({})'.format(jobs['Total'], "row" if (jobs['Total']==1) else "rows", args.queue), jobs)
+      with dbconnect() as connection:
+        with connection.cursor() as cur:
+          cur.execute('select index, requesturi, status, startTime from {}'.format(args.queue))
+          jobs = record(cur.fetchall())
+        log('Read {} {} from hydro-api queue({})'.format(jobs['Total'], "row" if (jobs['Total']==1) else "rows", args.queue), jobs)
     except Exception as exception:
       error_count.labels(queue=args.queue).inc()
       error('Failed to read from table {}'.format(args.queue), traceback.format_exc())
@@ -208,7 +207,6 @@ def dbread():
 
 def process():
   if (args.verbose): logger.notice('Started version {}'.format(version))
-  dbconnect()
   # start prometheus metrics
   # if we wait until the DB connection is made then this is a readiness probe
   prometheus_client.start_http_server(9898)
