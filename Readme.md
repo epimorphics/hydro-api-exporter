@@ -17,7 +17,7 @@ hydro-api-exporter.py [-h] [-H POSTGRES] [-D DATABASE] [-u USERNAME] [-p PASSWOR
 | `-p`                        | PASSWORD  | hydrology | Database user password |
 | `-P`                        | PORT      | none      | Database port |
 | `-Q`                        | QUEUE     | queue     | Queue table name |
-| `-f`                        | FREQUENCY | 30s       | Frequency of sampling |
+| `-f`                        |           | 60        | Frequency of sampling (s) |
 | `-V`                        | n/a       | n/a       | Display version |
 | `-v`                        | DEBUG     | none      | Debug verbosity (0-255) |
 
