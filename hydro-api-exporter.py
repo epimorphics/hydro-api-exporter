@@ -54,7 +54,6 @@ def terminateProcess(signalNumber, frame):
 
 # Connect to DB
 def dbconnect():
-  global connection
   connection = None
 
   while connection is None:
@@ -72,7 +71,8 @@ def dbconnect():
       if (args.verbose & 128): logger.debug('Password:{}'.format(args.password))
       time.sleep(10)
 
-  logger.info('Connected to database {}:{}/{} as user {}'.format(args.postgres, args.port, args.database, args.username))
+  logger.debug('Connected to database {}:{}/{} as user {}'.format(args.postgres, args.port, args.database, args.username))
+  return connection
 
 
 # Real work here
@@ -95,9 +95,12 @@ def record(rows):
   factor['Pending'] = 60
   buckets['Pending'] = [1,10,30,60,120,180,240,360] # histogram buckets (minutes)
 
+  STATUS_LIST = ['Unknown', 'Pending', 'InProgress', 'Failed', 'Rejected', 'Completed', 'Cancelled', 'Timeout']
+  STATUS_WITH_TIMEVALUES = ['InProgress', 'Pending']
+
   # initialise jobs
   jobs['Total'] = 0
-  for status in ['Completed', 'Failed', 'InProgress', 'Pending']:
+  for status in STATUS_LIST:
     jobs[status] = {}
     jobs[status]['Total'] = 0
 
@@ -110,7 +113,7 @@ def record(rows):
     status     = row[2]
     starttime  = row[3]
 
-    for s in ['Completed', 'Failed', 'InProgress', 'Pending']:
+    for s in STATUS_LIST:
     # initise the counters for a new requesturi
       if requesturi not in jobs[s]:
         jobs[s][requesturi] = 0
@@ -137,7 +140,7 @@ def record(rows):
         logger.warning('Queue entry has future start time index:{} requesturi:{} status:{} starttime:{}'.format(index, requesturi, status, starttime))
         break
 
-      if (status == 'Failed'):
+      if (status not in STATUS_WITH_TIMEVALUES):
         if (args.verbose & 32): logger.debug('index:{} requesturi:{} status:{} elapsed:{}'.format(index, requesturi, status, elapsed_seconds))
       else:
         if (args.verbose & 16): logger.debug('index:{} requesturi:{} status:{} elapsed:{}'.format(index, requesturi, status, elapsed_seconds))
@@ -170,13 +173,13 @@ def record(rows):
           length.labels(queue = args.queue, requesturi = requesturi, status = status).set(jobs[status][requesturi])
 
   # Set the metric for the oldest
-  for status in ['InProgress', 'Pending']:
+  for status in STATUS_WITH_TIMEVALUES:
     for requesturi in age[status]:
       if (args.verbose & 2): logger.debug('Metric oldest[{}][{}] set {}'.format(requesturi, status, age[status][requesturi]))
       oldest.labels(queue = args.queue, requesturi = requesturi, status = status).set(age[status][requesturi])
 
   # Set the distribution metric
-  for status in ['InProgress', 'Pending']:
+  for status in STATUS_WITH_TIMEVALUES:
     for requesturi in hist[status]:
       msg = 'Histogram[{}][{}] |'.format(status, requesturi)
       for bucket in hist[status][requesturi]:
@@ -189,18 +192,17 @@ def record(rows):
 
 
 def dbread():
-  global connection
-
   while True:
     # having the sleep at the start of the loop helps with the ingress
     # transfer from one exiting pod to a new running one.
     time.sleep(args.frequency)
     try:
       if (args.verbose & 1): logger.debug('Reading hydri-api queue from table ({})'.format(args.queue))
-      with connection.cursor() as cur:
-        cur.execute('select index, requesturi, status, startTime from {}'.format(args.queue))
-        jobs = record(cur.fetchall())
-      log('Read {} {} from hydro-api queue({})'.format(jobs['Total'], "row" if (jobs['Total']==1) else "rows", args.queue), jobs)
+      with dbconnect() as connection:
+        with connection.cursor() as cur:
+          cur.execute('select index, requesturi, status, startTime from {}'.format(args.queue))
+          jobs = record(cur.fetchall())
+        log('Read {} {} from hydro-api queue({})'.format(jobs['Total'], "row" if (jobs['Total']==1) else "rows", args.queue), jobs)
     except Exception as exception:
       error_count.labels(queue=args.queue).inc()
       error('Failed to read from table {}'.format(args.queue), traceback.format_exc())
@@ -208,7 +210,6 @@ def dbread():
 
 def process():
   if (args.verbose): logger.notice('Started version {}'.format(version))
-  dbconnect()
   # start prometheus metrics
   # if we wait until the DB connection is made then this is a readiness probe
   prometheus_client.start_http_server(9898)
@@ -228,7 +229,7 @@ if __name__ == "__main__":
   parser.add_argument('-u', '--useranme', dest='username', help='User name', action='store', default=os.environ.get('USERNAME', os.environ.get('SPRING_DATASOURCE_USERNAME', 'hydrology')))
   parser.add_argument('-p', '--password', dest='password', help='Password', action='store', default=os.environ.get('PASSWORD', os.environ.get('SPRING_DATASOURCE_PASSWORD', 'hydrology')))
   parser.add_argument('-P', '--port', dest='port', help='Port', action='store', default=os.environ.get('PORT', jdbc.split(':')[3].split('/')[0]))
-  parser.add_argument('-f', '--frequency', dest='frequency', help='How often the queus is read in seconds', action='store', default=60, type=int)
+  parser.add_argument('-f', '--frequency', dest='frequency', help='How often the queue is read in seconds', action='store', default=60, type=int)
   parser.add_argument('-Q', '--queue',   dest='queue', help='The table name holding the queue', action='store', default=(os.environ.get('QUEUE', 'queue')))
   parser.add_argument('-V', '--version', action='version', version='%(prog)s {}'.format(version))
   parser.add_argument('-v', '--verbose', dest='verbose', help='Verbose=1 to enable debug logging', action='store', default=int(os.environ.get('DEBUG', '0')), type=int)
